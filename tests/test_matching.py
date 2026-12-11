@@ -17,6 +17,8 @@ from tests.fakes import track
     (SongGuess("Beyonce", "Halo"), track("Beyonc\u00e9", "Halo")),
     (SongGuess("Simon & Garfunkel", "The Boxer"), track("Simon & Garfunkel", "The Boxer")),
     (SongGuess("Queen & David Bowie", "Under Pressure"), track(("Queen", "David Bowie"), "Under Pressure")),
+    (SongGuess("Kaskade with Project 46", "Chains"), track(("Kaskade", "Project 46"), "Chains")),
+    (SongGuess("Kx5 (Deadmau5 & Kaskade)", "Alive"), track(("Kx5", "deadmau5"), "Alive")),
 ])
 def test_accepts(guess, candidate):
     assert is_match(guess, candidate)

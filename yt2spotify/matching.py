@@ -12,11 +12,14 @@ import re
 from yt2spotify.models import SongGuess, Track
 from yt2spotify.text import normalize, strip_featuring, title_key
 
-# Separators between several artists in one credit, e.g. "A & B", "A x B".
+# Separators between several artists in one credit, e.g. "A & B", "A x B",
+# "A with B".
 _ARTIST_SEPARATOR = re.compile(
-    r"\s*(?:,|&|/|\+|\bx\b|\band\b|\bvs\.?|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*",
+    r"\s*(?:,|&|/|\+|\bx\b|\band\b|\bwith\b|\bvs\.?|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*",
     re.IGNORECASE,
 )
+# A bracketed note after an artist name, e.g. "Kx5 (Deadmau5 & Kaskade)".
+_BRACKETED_NOTE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
 
 REASON_UNAVAILABLE = "YouTube video is deleted or private"
 REASON_NO_READING = "could not read an artist and title from the video"
@@ -34,7 +37,7 @@ def _artist_keys(name: str) -> set[str]:
 
 def guess_artist_keys(artist: str) -> set[str]:
     """Keys for the whole credit and for its first-named artist."""
-    credit = strip_featuring(artist)
+    credit = _BRACKETED_NOTE.sub("", strip_featuring(artist))
     first = _ARTIST_SEPARATOR.split(credit, maxsplit=1)[0]
     return _artist_keys(credit) | _artist_keys(first)
 
