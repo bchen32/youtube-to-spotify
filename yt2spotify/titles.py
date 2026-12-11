@@ -1,0 +1,77 @@
+"""
+Turn a YouTube video into likely (artist, song title) readings and the
+Spotify search query for them.
+
+YouTube titles follow no fixed format, so several readings are produced and
+the matcher accepts a Spotify track only if it agrees with one of them.
+Producing a wrong reading is harmless: it simply finds no strict match.
+"""
+
+import re
+
+from yt2spotify.models import SongGuess, Video
+from yt2spotify.text import DASH_SEPARATOR, strip_featuring, strip_noise
+
+# Auto-generated "Artist - Topic" channels upload official audio whose video
+# title is exactly the song title, so they give the most reliable reading.
+TOPIC_SUFFIX = " - Topic"
+CHANNEL_SUFFIXES = (TOPIC_SUFFIX, "VEVO", " Official")
+
+# Titles of playlist entries YouTube no longer serves (some come back with no title at all).
+UNAVAILABLE_TITLES = frozenset({"[Deleted video]", "[Private video]"})
+
+# 'Artist "Song"' style titles.
+_QUOTED_SONG = re.compile(r'^(?P<artist>[^"\u201c]+?)\s*["\u201c](?P<title>[^"\u201d]+)["\u201d]')
+_QUOTE_CHARACTERS = re.compile(r'["\u201c\u201d]')
+
+# Text after " | " is context ("| Worlds 2018 - League of Legends",
+# "| Ministry of Sound"), not part of the artist or title.
+_CONTEXT_SEPARATOR = " | "
+
+
+def is_unavailable(video: Video) -> bool:
+    return not video.title.strip() or video.title in UNAVAILABLE_TITLES
+
+
+def channel_artist(channel: str | None) -> str:
+    name = (channel or "").strip()
+    for suffix in CHANNEL_SUFFIXES:
+        name = name.removesuffix(suffix)
+    return name.strip()
+
+
+def guesses(video: Video) -> list[SongGuess]:
+    """Possible readings of the video, most reliable first, without repeats."""
+    title = strip_noise(video.title.split(_CONTEXT_SEPARATOR, 1)[0])
+    channel = channel_artist(video.channel)
+    found: list[SongGuess] = []
+
+    if (video.channel or "").endswith(TOPIC_SUFFIX):
+        found.append(SongGuess(channel, title))
+
+    dashed = DASH_SEPARATOR.split(title, maxsplit=1)
+    quoted = _QUOTED_SONG.match(title)
+    if len(dashed) == 2:
+        left, right = (part.strip() for part in dashed)
+        found += [SongGuess(left, right), SongGuess(right, left)]
+    elif quoted:
+        found.append(SongGuess(quoted["artist"].strip(), quoted["title"].strip()))
+    else:
+        found.append(SongGuess(channel, title))
+
+    usable = [g for g in found if g.artist and g.title]
+    return list(dict.fromkeys(usable))
+
+
+def search_query(readings: list[SongGuess]) -> str | None:
+    """
+    One plain-words search per video, built from the top reading.
+
+    Plain words cover both orientations of an "A - B" title at once. One
+    search per video keeps large playlists within Spotify's usage quota; a
+    narrower second search was measured to add no matches.
+    """
+    if not readings:
+        return None
+    top = readings[0]
+    return _QUOTE_CHARACTERS.sub("", f"{strip_featuring(top.artist)} {strip_featuring(top.title)}")
