@@ -1,7 +1,7 @@
 """
 Command line:
 
-    python -m yt2spotify sync <youtube playlist url> [--liked] [--playlist NAME] [--apply] [--review-all]
+    python -m yt2spotify sync <youtube playlist url> [--liked] [--playlist NAME] [--apply] [--review-all] [--duplicates]
     python -m yt2spotify search "<artist and title>"
     python -m yt2spotify undo [--run data/runs/run-....json]
 """
@@ -12,10 +12,11 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from yt2spotify import config, report, review
+from yt2spotify import config, duplicates, report, review
+from yt2spotify.models import Status
 from yt2spotify.spotify import QuotaExceeded, SpotifyApi, SpotifyError, login
 from yt2spotify.storage import CorrectionsError, RunRecord, SearchCache, load_corrections, timestamp
-from yt2spotify.sync import sync, undo
+from yt2spotify.sync import LIKED_LABEL, SyncResult, sync, undo
 from yt2spotify.youtube import fetch_playlist
 
 RESUME_HINT = (
@@ -53,6 +54,21 @@ def run_sync(args: argparse.Namespace) -> None:
     listed = review.write(config.REVIEW_PATH, result.results, args.review_all, config.CORRECTIONS_PATH)
     print(f"Review file: {config.REVIEW_PATH} ({listed} songs)")
     webbrowser.open(path.as_uri())
+    if args.duplicates:
+        _check_duplicates(api, result, args.apply)
+
+
+def _check_duplicates(api: SpotifyApi, result: SyncResult, applied: bool) -> None:
+    """Group Liked Songs and the songs being added that look like versions of one song."""
+    print("Reading Liked Songs...")
+    liked = api.liked_tracks()
+    to_add = next(o for o in result.outcomes if o.label == LIKED_LABEL).to_add
+    tracks = {r.track.uri: r.track for r in result.results if r.status is Status.MATCHED}
+    status = duplicates.STATUS_ADDED if applied else duplicates.STATUS_ADDING
+    groups = duplicates.find_groups(liked, [tracks[u] for u in to_add], status)
+    path = duplicates.write(config.REPORTS_DIR / f"duplicates-{timestamp()}.html", groups)
+    print(f"Possible duplicates: {len(groups)} groups among {len(liked)} Liked Songs. Page: {path}")
+    webbrowser.open(path.as_uri())
 
 
 def run_search(args: argparse.Namespace) -> None:
@@ -87,6 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     sync_cmd.add_argument("--apply", action="store_true", help="Make the changes. Without this, only a preview is shown.")
     sync_cmd.add_argument("--review-all", action="store_true",
                           help="Also list rule matches in the review file, so they can be double-checked.")
+    sync_cmd.add_argument("--duplicates", action="store_true",
+                          help="With --liked: list songs that would be in Liked Songs in more than one version.")
     sync_cmd.set_defaults(handler=run_sync)
 
     search_cmd = commands.add_parser("search", help="Search Spotify and print the results as JSON.")
@@ -106,6 +124,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "sync" and not (args.liked or args.playlist):
         parser.error("choose where to add songs: --liked, --playlist NAME, or both")
+    if args.command == "sync" and args.duplicates and not args.liked:
+        parser.error("--duplicates checks Liked Songs, so it needs --liked")
     try:
         args.handler(args)
     except (QuotaExceeded, KeyboardInterrupt) as error:

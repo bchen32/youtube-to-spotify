@@ -16,7 +16,7 @@ from pathlib import Path
 from yt2spotify.models import MatchResult, Source, Status
 from yt2spotify.sync import TargetOutcome
 
-_STYLE = """
+STYLE = """
 body { font-family: system-ui, sans-serif; margin: 2rem; color: #222; }
 table { border-collapse: collapse; width: 100%; margin-bottom: 2rem; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #ddd; vertical-align: top; }
@@ -25,15 +25,15 @@ th { background: #f4f4f4; }
 """
 
 
-def _link(url: str, text: str) -> str:
+def link(url: str, text: str) -> str:
     return f'<a href="{escape(url)}" target="_blank" rel="noopener">{escape(text)}</a>'
 
 
-def _row(cells: list[str]) -> str:
+def row(cells: list[str]) -> str:
     return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
 
 
-def _table(headers: list[str], rows: list[str]) -> str:
+def table(headers: list[str], rows: list[str]) -> str:
     if not rows:
         return '<p class="muted">None.</p>'
     head = "".join(f"<th>{escape(h)}</th>" for h in headers)
@@ -43,14 +43,14 @@ def _table(headers: list[str], rows: list[str]) -> str:
 def _video_cell(result: MatchResult) -> str:
     video = result.video
     channel = f'<div class="muted">{escape(video.channel)}</div>' if video.channel else ""
-    return _link(video.url, video.title or video.video_id) + channel
+    return link(video.url, video.title or video.video_id) + channel
 
 
 def _review_rows(results: list[MatchResult]) -> list[str]:
     return [
-        _row([
+        row([
             _video_cell(r),
-            _link(r.track.url, r.track.label) if r.track else '<span class="muted">none</span>',
+            link(r.track.url, r.track.label) if r.track else '<span class="muted">none</span>',
             escape(r.reason),
         ])
         for r in results if r.status is Status.REVIEW
@@ -65,9 +65,9 @@ def _target_cells(result: MatchResult, outcomes: list[TargetOutcome]) -> list[st
 
 def _correction_rows(results: list[MatchResult], outcomes: list[TargetOutcome]) -> list[str]:
     return [
-        _row([
+        row([
             _video_cell(r),
-            _link(r.track.url, r.track.label) if r.track else '<span class="muted">skipped</span>',
+            link(r.track.url, r.track.label) if r.track else '<span class="muted">skipped</span>',
             escape(r.reason),
         ] + _target_cells(r, outcomes))
         for r in results if r.source is Source.CORRECTION
@@ -81,7 +81,7 @@ def _already_everywhere(result: MatchResult, outcomes: list[TargetOutcome]) -> b
 def _matched_rows(results: list[MatchResult], outcomes: list[TargetOutcome], already: bool) -> list[str]:
     """Rule matches that were (or will be) added somewhere, or, with already=True, the rest."""
     return [
-        _row([_video_cell(r), _link(r.track.url, r.track.label)] + _target_cells(r, outcomes))
+        row([_video_cell(r), link(r.track.url, r.track.label)] + _target_cells(r, outcomes))
         for r in results
         if r.status is Status.MATCHED and r.source is Source.RULES
         and _already_everywhere(r, outcomes) == already
@@ -108,20 +108,20 @@ def render(results: list[MatchResult], outcomes: list[TargetOutcome], applied: b
     mode = "Changes applied" if applied else "Preview only: nothing was changed on Spotify"
     matched_headers = ["YouTube video", "Spotify track"] + [o.label for o in outcomes]
     return f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>YouTube to Spotify report</title><style>{_STYLE}</style></head>
+<html><head><meta charset="utf-8"><title>YouTube to Spotify report</title><style>{STYLE}</style></head>
 <body>
 <h1>YouTube to Spotify report</h1>
-<p>{_link(youtube_url, youtube_url)}</p>
+<p>{link(youtube_url, youtube_url)}</p>
 <p><strong>{escape(mode)}</strong></p>
 {_summary(results, outcomes, applied)}
 <h2>Needs review</h2>
-{_table(["YouTube video", "Closest Spotify result", "Why it was not added"], _review_rows(results))}
+{table(["YouTube video", "Closest Spotify result", "Why it was not added"], _review_rows(results))}
 <h2>Corrections</h2>
-{_table(["YouTube video", "Chosen Spotify track", "Reason"] + [o.label for o in outcomes], _correction_rows(results, outcomes))}
+{table(["YouTube video", "Chosen Spotify track", "Reason"] + [o.label for o in outcomes], _correction_rows(results, outcomes))}
 <h2>Matched</h2>
-{_table(matched_headers, _matched_rows(results, outcomes, already=False))}
+{table(matched_headers, _matched_rows(results, outcomes, already=False))}
 <h2>Already there</h2>
-{_table(matched_headers, _matched_rows(results, outcomes, already=True))}
+{table(matched_headers, _matched_rows(results, outcomes, already=True))}
 </body></html>
 """
 

@@ -113,6 +113,11 @@ class SpotifyApi:
             found += self._request("GET", "/me/library/contains", params={"uris": ",".join(chunk)})
         return found
 
+    def liked_tracks(self) -> list[Track]:
+        """Everything in Liked Songs. Listing still uses /me/tracks; only saving moved to /me/library."""
+        entries = self._pages("/me/tracks", {})
+        return [t for t in (_parse_track(e.get("track") or e.get("item")) for e in entries if e) if t]
+
     def save_to_library(self, uris: Iterable[str]) -> None:
         self._library_call("PUT", uris)
 

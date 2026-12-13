@@ -65,6 +65,9 @@ python -m yt2spotify sync "<url>" --liked --playlist "From YouTube" --apply
 # Also list the rules' matches in the review file, to double-check them
 python -m yt2spotify sync "<url>" --liked --review-all
 
+# Also list songs that would be in Liked Songs in more than one version
+python -m yt2spotify sync "<url>" --liked --duplicates
+
 # Search Spotify by hand (prints results ready to copy into corrections)
 python -m yt2spotify search "Under Star Miura Jam"
 
@@ -85,6 +88,19 @@ Each run writes a review page to `data/reports/` and opens it. It has:
 
 Each run also writes `data/review.json` for a Claude session to work
 through (see below).
+
+With `--duplicates`, the run also reads all of Liked Songs and writes a
+`data/reports/duplicates-....html` page of tracks that look like the same
+song more than once, across what is already liked and what will be added:
+
+- **Different versions**: for example an original and a remix, or a studio
+  and a live version.
+- **Same song, different release**: one recording that Spotify lists more
+  than once, such as a single and the album copy.
+
+Tracks are grouped when their titles match once version and credit text is
+removed and they share an artist. Nothing is removed or skipped; the page is
+for deciding what to keep.
 
 Re-running the same command is safe: songs already added are skipped.
 
@@ -221,6 +237,7 @@ yt2spotify/
   storage.py    search cache, undo records and corrections (in data/)
   report.py     the HTML report page
   review.py     the review file for a Claude session
+  duplicates.py groups of near-duplicate songs across Liked Songs
   config.py     file locations and Spotify login settings
   models.py     plain data types
 ```
