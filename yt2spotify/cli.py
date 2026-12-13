@@ -45,7 +45,8 @@ def run_sync(args: argparse.Namespace) -> None:
                         result.results, result.outcomes, args.apply, args.url)
     verb = "added" if args.apply else "would add"
     for outcome in result.outcomes:
-        print(f"{outcome.label}: {verb} {len(outcome.to_add)}, {len(outcome.already)} already there.")
+        print(f"{outcome.label}: {verb} {len(outcome.to_add)}, {len(outcome.already)} already there, "
+              f"{len(outcome.other_release)} already there as another release.")
     if not args.apply:
         print("Preview only. Nothing was changed. Run again with --apply to make the changes.")
     elif result.record and result.record.path.exists():

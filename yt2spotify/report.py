@@ -75,7 +75,7 @@ def _correction_rows(results: list[MatchResult], outcomes: list[TargetOutcome]) 
 
 
 def _already_everywhere(result: MatchResult, outcomes: list[TargetOutcome]) -> bool:
-    return bool(outcomes) and all(result.track.uri in o.already for o in outcomes)
+    return bool(outcomes) and all(o.has(result.track.uri) for o in outcomes)
 
 
 def _matched_rows(results: list[MatchResult], outcomes: list[TargetOutcome], already: bool) -> list[str]:
@@ -100,7 +100,8 @@ def _summary(results: list[MatchResult], outcomes: list[TargetOutcome], applied:
         f"{_count(results, Status.SKIPPED)} skipped by corrections, "
         f"{_count(results, Status.REVIEW)} need review."
     ]
-    lines += [f"{o.label}: {verb} {len(o.to_add)}, {len(o.already)} already there." for o in outcomes]
+    lines += [f"{o.label}: {verb} {len(o.to_add)}, {len(o.already)} already there, "
+              f"{len(o.other_release)} already there as another release." for o in outcomes]
     return "".join(f"<p>{escape(line)}</p>" for line in lines)
 
 

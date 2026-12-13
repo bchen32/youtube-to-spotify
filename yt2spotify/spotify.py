@@ -107,12 +107,6 @@ class SpotifyApi:
 
     # ----- Liked Songs (and following playlists) via /me/library -----
 
-    def library_contains(self, uris: list[str]) -> list[bool]:
-        found: list[bool] = []
-        for chunk in batched(uris, LIBRARY_BATCH):
-            found += self._request("GET", "/me/library/contains", params={"uris": ",".join(chunk)})
-        return found
-
     def liked_tracks(self) -> list[Track]:
         """Everything in Liked Songs. Listing still uses /me/tracks; only saving moved to /me/library."""
         entries = self._pages("/me/tracks", {})
@@ -143,10 +137,10 @@ class SpotifyApi:
         body = {"name": name, "public": False, "description": description}
         return self._request("POST", "/me/playlists", body=body)["id"]
 
-    def playlist_item_uris(self, playlist_id: str) -> set[str]:
+    def playlist_tracks(self, playlist_id: str) -> list[Track]:
         entries = self._pages(f"/playlists/{playlist_id}/items", {})
         items = (e.get("item") or e.get("track") for e in entries if e)
-        return {t.uri for t in map(_parse_track, items) if t}
+        return [t for t in map(_parse_track, items) if t]
 
     def add_to_playlist(self, playlist_id: str, uris: Iterable[str]) -> None:
         for chunk in batched(uris, PLAYLIST_BATCH):

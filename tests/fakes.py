@@ -16,13 +16,18 @@ class FakeSpotify:
         self.liked: list[str] = []
         self.playlists: dict[str, dict] = {}  # id -> {"name", "uris"}
         self.unfollowed: list[str] = []
+        self.tracks_by_uri = {t.uri: t for results in self.catalog.values() for t in results}
+
+    def _track(self, uri: str) -> Track:
+        """The catalog track for a URI, or a placeholder for one the test added by URI alone."""
+        return self.tracks_by_uri.get(uri) or track("Unknown", uri, uri.removeprefix("spotify:track:"))
 
     def search_tracks(self, query: str) -> list[Track]:
         self.searches.append(query)
         return self.catalog.get(query, [])
 
-    def library_contains(self, uris):
-        return [u in self.liked for u in uris]
+    def liked_tracks(self):
+        return [self._track(u) for u in self.liked]
 
     def save_to_library(self, uris):
         self.liked += [u for u in uris if u not in self.liked]
@@ -40,8 +45,8 @@ class FakeSpotify:
         self.playlists[playlist_id] = {"name": name, "uris": []}
         return playlist_id
 
-    def playlist_item_uris(self, playlist_id):
-        return set(self.playlists[playlist_id]["uris"])
+    def playlist_tracks(self, playlist_id):
+        return [self._track(u) for u in self.playlists[playlist_id]["uris"]]
 
     def add_to_playlist(self, playlist_id, uris):
         self.playlists[playlist_id]["uris"] += list(uris)

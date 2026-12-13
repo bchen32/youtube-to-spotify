@@ -4,8 +4,9 @@ the same song in more than one version (original and remix, album and radio
 edit, studio and live) or the same song saved twice under different tracks.
 
 Two tracks are grouped when their base titles are the same and they share at
-least one artist. The base title drops everything that names a version:
-bracketed parts, " - ..." suffixes and featured-artist credits. So
+least one artist. The base title (releases.base_title) drops everything that
+names a version: bracketed parts, " - ..." suffixes and featured-artist
+credits. So
 "Floating (feat. Khalid) - Ekali Remix" and "Floating" by Alina Baraz are one
 group, while two unrelated songs both called "Home" by different artists are
 not.
@@ -14,7 +15,6 @@ The result is a page for a person to decide which versions to keep; nothing
 is removed or skipped automatically.
 """
 
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
@@ -22,13 +22,12 @@ from pathlib import Path
 
 from yt2spotify.models import Track
 from yt2spotify.report import STYLE, link, row, table
-from yt2spotify.text import DASH_SEPARATOR, strip_featuring, strip_noise, tokens
+from yt2spotify.releases import artist_keys, base_title, full_title
 
 STATUS_LIKED = "in Liked Songs"
 STATUS_ADDING = "will be added"
 STATUS_ADDED = "just added"
 
-_BRACKET = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
 
 
 @dataclass(frozen=True)
@@ -37,31 +36,16 @@ class Entry:
     status: str
 
 
-def base_title(name: str) -> tuple[str, ...]:
-    """A track name without any version or credit text, as comparison words."""
-    main = DASH_SEPARATOR.split(strip_featuring(name), maxsplit=1)[0]
-    return tuple(tokens(_BRACKET.sub(" ", main)))
-
-
-def full_title(name: str) -> tuple[str, ...]:
-    """A track name without decoration ("Radio Edit", "feat."), but with any version kept."""
-    return tuple(tokens(strip_featuring(strip_noise(name))))
-
-
 def is_same_song(group: list[Entry]) -> bool:
     """True when the group is one recording released more than once (single and album, say)."""
     return len({full_title(e.track.name) for e in group}) == 1
-
-
-def _artist_keys(track: Track) -> set[str]:
-    return {"".join(tokens(a)) for a in track.artists} - {""}
 
 
 def _split_by_shared_artist(entries: list[Entry]) -> list[list[Entry]]:
     """Connected groups: two entries belong together when they share any artist."""
     groups: list[tuple[set[str], list[Entry]]] = []
     for entry in entries:
-        keys = _artist_keys(entry.track)
+        keys = artist_keys(entry.track)
         touching = [g for g in groups if g[0] & keys]
         merged_keys, merged = set(keys), [entry]
         for g in touching:

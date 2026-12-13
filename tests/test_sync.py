@@ -6,7 +6,7 @@ from yt2spotify import report, review
 from yt2spotify.matching import REASON_UNAVAILABLE
 from yt2spotify.models import Correction, Source, Status, Video
 from yt2spotify.storage import CorrectionsError, RunRecord, SearchCache, load_corrections
-from yt2spotify.sync import STATUS_ADDED, STATUS_ALREADY, STATUS_WILL_ADD, sync, undo
+from yt2spotify.sync import STATUS_ADDED, STATUS_ALREADY, STATUS_OTHER_RELEASE, STATUS_WILL_ADD, sync, undo
 from tests.fakes import FakeSpotify, track
 
 URL = "https://www.youtube.com/playlist?list=TEST"
@@ -183,3 +183,21 @@ def test_report_shows_corrections(api, tmp_path):
     page = report.render(result.results, result.outcomes, False, URL)
     section = page.split("<h2>Corrections</h2>")[1].split("<h2>")[0]
     assert "picked the original" in section and "not wanted" in section and "skipped" in section
+
+
+def test_same_song_under_another_release_is_not_added(api, tmp_path):
+    album_copy = track("Queen", "Bohemian Rhapsody - Remastered 2011", "album-copy")
+    api.tracks_by_uri[album_copy.uri] = album_copy
+    api.liked = [album_copy.uri]
+    outcome = run(api, tmp_path, apply=True).outcomes[0]
+    assert outcome.status(RHAPSODY.uri) == STATUS_OTHER_RELEASE
+    assert RHAPSODY.uri not in api.liked and LUCKY.uri in api.liked
+
+
+def test_two_releases_in_the_youtube_playlist_are_added_once(api, tmp_path):
+    single = track("Daft Punk", "Get Lucky - Radio Edit", "lucky-single")
+    corrections = {"v9": Correction(single, "the single")}
+    videos = VIDEOS[:1] + [Video("v9", "Get Lucky (single)", None)]
+    outcome = run(api, tmp_path, apply=False, videos=videos, corrections=corrections).outcomes[0]
+    assert outcome.to_add == (LUCKY.uri,)
+    assert outcome.status(single.uri) == STATUS_OTHER_RELEASE

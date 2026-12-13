@@ -1,6 +1,7 @@
 """
 The main flow: match every video, then add the matches to each target
-(Liked Songs and/or a playlist), skipping songs already there.
+(Liked Songs and/or a playlist), skipping songs already there, including
+the same song saved under another Spotify release (releases.py).
 
 In preview mode (apply=False) nothing on Spotify is changed: the same
 matching and duplicate checks run, and the outcome says what would be added.
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from yt2spotify.matching import REASON_UNAVAILABLE, closest, find_match
 from yt2spotify.models import Correction, MatchResult, Source, Status, Track, Video
+from yt2spotify.releases import ReleaseIndex
 from yt2spotify.spotify import LIBRARY_BATCH, PLAYLIST_BATCH, SpotifyApi
 from yt2spotify.storage import RunRecord, SearchCache
 from yt2spotify.titles import is_unavailable, search_query
@@ -22,6 +24,7 @@ PLAYLIST_DESCRIPTION = "Copied from a YouTube playlist."
 PROGRESS_EVERY = 25
 
 STATUS_ALREADY = "already there"
+STATUS_OTHER_RELEASE = "already there (another release)"
 STATUS_ADDED = "added"
 STATUS_WILL_ADD = "will be added"
 
@@ -30,12 +33,18 @@ STATUS_WILL_ADD = "will be added"
 class TargetOutcome:
     label: str
     already: frozenset[str]
+    other_release: frozenset[str]
     to_add: tuple[str, ...]
     applied: bool
+
+    def has(self, uri: str) -> bool:
+        return uri in self.already or uri in self.other_release
 
     def status(self, uri: str) -> str:
         if uri in self.already:
             return STATUS_ALREADY
+        if uri in self.other_release:
+            return STATUS_OTHER_RELEASE
         return STATUS_ADDED if self.applied else STATUS_WILL_ADD
 
 
@@ -77,19 +86,33 @@ def match_videos(videos: list[Video], search: Search, corrections: dict[str, Cor
     return results
 
 
-def matched_uris(results: list[MatchResult]) -> list[str]:
-    """Matched track URIs in playlist order, each once (two videos can be the same song)."""
-    return list(dict.fromkeys(r.track.uri for r in results if r.status is Status.MATCHED))
+def matched_tracks(results: list[MatchResult]) -> list[Track]:
+    """Matched tracks in playlist order, each once (two videos can be the same track)."""
+    return list({r.track.uri: r.track for r in results if r.status is Status.MATCHED}.values())
 
 
-def _outcome(label: str, uris: list[str], already: set[str], applied: bool) -> TargetOutcome:
-    to_add = tuple(u for u in uris if u not in already)
-    return TargetOutcome(label, frozenset(already & set(uris)), to_add, applied)
+def _outcome(label: str, tracks: list[Track], existing: list[Track], applied: bool) -> TargetOutcome:
+    """
+    Split tracks into: already there, already there as another release, and to add.
+    Tracks accepted for adding join the index, so two releases of one song in the
+    YouTube playlist are added once.
+    """
+    existing_uris = {t.uri for t in existing}
+    index = ReleaseIndex(existing)
+    already, other_release, to_add = set(), set(), []
+    for track in tracks:
+        if track.uri in existing_uris:
+            already.add(track.uri)
+        elif track in index:
+            other_release.add(track.uri)
+        else:
+            to_add.append(track.uri)
+            index.add(track)
+    return TargetOutcome(label, frozenset(already), frozenset(other_release), tuple(to_add), applied)
 
 
-def sync_liked(api: SpotifyApi, uris: list[str], record: RunRecord | None) -> TargetOutcome:
-    present = api.library_contains(uris)
-    outcome = _outcome(LIKED_LABEL, uris, {u for u, p in zip(uris, present) if p}, bool(record))
+def sync_liked(api: SpotifyApi, tracks: list[Track], record: RunRecord | None) -> TargetOutcome:
+    outcome = _outcome(LIKED_LABEL, tracks, api.liked_tracks(), bool(record))
     if record:
         for chunk in batched(outcome.to_add, LIBRARY_BATCH):
             api.save_to_library(chunk)
@@ -97,10 +120,10 @@ def sync_liked(api: SpotifyApi, uris: list[str], record: RunRecord | None) -> Ta
     return outcome
 
 
-def sync_playlist(api: SpotifyApi, name: str, uris: list[str], record: RunRecord | None) -> TargetOutcome:
+def sync_playlist(api: SpotifyApi, name: str, tracks: list[Track], record: RunRecord | None) -> TargetOutcome:
     playlist_id = api.find_own_playlist(name)
-    already = api.playlist_item_uris(playlist_id) if playlist_id else set()
-    outcome = _outcome(f'Playlist "{name}"', uris, already, bool(record))
+    existing = api.playlist_tracks(playlist_id) if playlist_id else []
+    outcome = _outcome(f'Playlist "{name}"', tracks, existing, bool(record))
     if record and outcome.to_add:
         created = playlist_id is None
         playlist_id = playlist_id or api.create_playlist(name, PLAYLIST_DESCRIPTION)
@@ -127,13 +150,13 @@ def sync(
         results = match_videos(videos, lambda q: cache.search(q, api.search_tracks), corrections)
     finally:
         cache.save()
-    uris = matched_uris(results)
+    tracks = matched_tracks(results)
     record = RunRecord.start(runs_dir, youtube_url) if apply else None
     outcomes = []
     if liked:
-        outcomes.append(sync_liked(api, uris, record))
+        outcomes.append(sync_liked(api, tracks, record))
     if playlist_name:
-        outcomes.append(sync_playlist(api, playlist_name, uris, record))
+        outcomes.append(sync_playlist(api, playlist_name, tracks, record))
     return SyncResult(results, outcomes, record)
 
 

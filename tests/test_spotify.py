@@ -77,7 +77,7 @@ def test_playlist_items_follow_pages_and_read_item_field():
     page1 = {"items": [{"item": {"uri": "spotify:track:1", "name": "a", "artists": []}}], "next": "https://next"}
     page2 = {"items": [{"track": {"uri": "spotify:track:2", "name": "b", "artists": []}}, {"item": None}], "next": None}
     api, session, _ = make([FakeResponse(200, page1), FakeResponse(200, page2)])
-    assert api.playlist_item_uris("p") == {"spotify:track:1", "spotify:track:2"}
+    assert [t.uri for t in api.playlist_tracks("p")] == ["spotify:track:1", "spotify:track:2"]
     assert session.calls[1][1] == "https://next"
 
 

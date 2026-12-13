@@ -9,7 +9,9 @@ check and add by hand. It handles playlists of thousands of songs.
 
 - **Preview by default.** Nothing on Spotify changes unless you pass `--apply`.
 - **No duplicates.** Songs already in Liked Songs or the target playlist are
-  skipped, and a song that appears twice on YouTube is added once.
+  skipped, including the same recording saved under another Spotify release
+  (for example the single when the album copy is already liked). A song that
+  appears twice on YouTube is added once.
 - **Undo.** Every real run records exactly what it added, so `undo` removes
   only those songs.
 - **Picks up where it left off.** Spotify search results are saved as it
@@ -238,6 +240,7 @@ yt2spotify/
   report.py     the HTML report page
   review.py     the review file for a Claude session
   duplicates.py groups of near-duplicate songs across Liked Songs
+  releases.py   when two Spotify tracks are the same song (other release)
   config.py     file locations and Spotify login settings
   models.py     plain data types
 ```

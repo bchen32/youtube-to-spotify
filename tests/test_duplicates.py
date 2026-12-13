@@ -1,4 +1,5 @@
-from yt2spotify.duplicates import STATUS_ADDING, STATUS_LIKED, base_title, find_groups, is_same_song
+from yt2spotify.duplicates import STATUS_ADDING, STATUS_LIKED, find_groups, is_same_song
+from yt2spotify.releases import ReleaseIndex, base_title
 from tests.fakes import track
 
 
@@ -38,3 +39,10 @@ def test_same_song_versus_different_versions():
     [same] = find_groups([single], [album])
     [mixed] = find_groups([single], [remix])
     assert is_same_song(same) and not is_same_song(mixed)
+
+
+def test_release_index_finds_the_same_song_under_another_id():
+    index = ReleaseIndex([track(("Elephante", "Nevve"), "Catching On", "single")])
+    assert track("Elephante", "Catching On (feat. Nevve)", "album") in index
+    assert track("Elephante", "Catching On - Remix", "remix") not in index
+    assert track("Someone Else", "Catching On", "other") not in index
