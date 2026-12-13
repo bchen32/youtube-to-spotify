@@ -1,10 +1,10 @@
 """
-Turn a YouTube video into likely (artist, song title) readings and the
-Spotify search query for them.
+Build the Spotify search query for a YouTube video.
 
-YouTube titles follow no fixed format, so several readings are produced and
-the matcher accepts a Spotify track only if it agrees with one of them.
-Producing a wrong reading is harmless: it simply finds no strict match.
+YouTube titles follow no fixed format, so the title is read as likely
+(artist, song title) pairs and the most reliable one becomes the query. A
+wrong reading only makes the search less precise: matching (matching.py)
+checks every result against the whole title, not against this reading.
 """
 
 import re
@@ -63,15 +63,17 @@ def guesses(video: Video) -> list[SongGuess]:
     return list(dict.fromkeys(usable))
 
 
-def search_query(readings: list[SongGuess]) -> str | None:
+def search_query(video: Video) -> str:
     """
-    One plain-words search per video, built from the top reading.
+    One plain-words search per video, built from its top reading (or, with
+    none, from its cleaned title).
 
     Plain words cover both orientations of an "A - B" title at once. One
     search per video keeps large playlists within Spotify's usage quota; a
     narrower second search was measured to add no matches.
     """
+    readings = guesses(video)
     if not readings:
-        return None
+        return _QUOTE_CHARACTERS.sub("", strip_featuring(strip_noise(video.title)))
     top = readings[0]
     return _QUOTE_CHARACTERS.sub("", f"{strip_featuring(top.artist)} {strip_featuring(top.title)}")

@@ -1,7 +1,7 @@
 import pytest
 
 from yt2spotify.models import SongGuess, Video
-from yt2spotify.text import strip_noise, title_key
+from yt2spotify.text import split_featuring, strip_noise, tokens
 from yt2spotify.titles import channel_artist, guesses, is_unavailable, search_query
 
 
@@ -37,23 +37,26 @@ def test_strip_noise(raw, expected):
 @pytest.mark.parametrize("a, b", [
     ("Don't Stop Me Now", "Dont Stop Me Now"),
     ("Caf\u00e9 del Mar", "Cafe Del Mar"),
-    ("Song (feat. Someone)", "Song"),
-    ("Song ft. Someone", "Song"),
-    ("Song (with Someone)", "Song"),
     ("Rock & Roll", "Rock and Roll"),
+    ("The Beatles", "Beatles"),
 ])
-def test_title_key_equal(a, b):
-    assert title_key(a) == title_key(b)
+def test_tokens_equal(a, b):
+    assert tokens(a) == tokens(b)
 
 
-@pytest.mark.parametrize("a, b", [
-    ("Song", "Song (Live)"),
-    ("Song", "Song - Remix"),
-    ("Song", "Song (Taylor's Version)"),
-    ("Song", "Song (Sped Up)"),
+@pytest.mark.parametrize("raw, main, credits", [
+    ("Song (feat. Someone)", "Song", "(feat. Someone)"),
+    ("Song ft. Someone", "Song", "ft. Someone"),
+    ("Song ft Someone", "Song", "ft Someone"),
+    ("Song (with Someone)", "Song", "(with Someone)"),
+    ("Song w/ Someone", "Song", "w/ Someone"),
+    ("Floating ft. Khalid (Ekali Remix)", "Floating (Ekali Remix)", "ft. Khalid"),
+    ("Song feat. Eli-Rose Sanford", "Song", "feat. Eli-Rose Sanford"),
+    ("Song ft. X - Remix", "Song - Remix", "ft. X"),
+    ("Feat of Strength", "Feat of Strength", ""),
 ])
-def test_title_key_different(a, b):
-    assert title_key(a) != title_key(b)
+def test_split_featuring(raw, main, credits):
+    assert split_featuring(raw) == (main, credits)
 
 
 def test_topic_channel_reading_comes_first():
@@ -96,8 +99,8 @@ def test_unavailable():
 
 
 def test_search_query():
-    assert search_query([SongGuess("Daft Punk ft. Pharrell", 'Get "Lucky"')]) == "Daft Punk Get Lucky"
-    assert search_query([]) is None
+    assert search_query(video('Daft Punk ft. Pharrell - Get "Lucky" (Official Audio)')) == "Daft Punk Get Lucky"
+    assert search_query(video("Just A Title", None)) == "Just A Title"
 
 
 def test_context_after_pipe_is_ignored():

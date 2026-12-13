@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 
-from yt2spotify.matching import REASON_NO_READING, REASON_UNAVAILABLE, closest, find_match
-from yt2spotify.models import MatchResult, Status, Track, Video
+from yt2spotify.matching import REASON_UNAVAILABLE, closest, find_match
+from yt2spotify.models import Correction, MatchResult, Source, Status, Track, Video
 from yt2spotify.spotify import LIBRARY_BATCH, PLAYLIST_BATCH, SpotifyApi
 from yt2spotify.storage import RunRecord, SearchCache
-from yt2spotify.titles import guesses, is_unavailable, search_query
+from yt2spotify.titles import is_unavailable, search_query
 
 LIKED_LABEL = "Liked Songs"
 PLAYLIST_DESCRIPTION = "Copied from a YouTube playlist."
@@ -46,24 +46,32 @@ class SyncResult:
     record: RunRecord | None
 
 
-def match_video(video: Video, search: Callable[[str], list[Track]]) -> MatchResult:
+Search = Callable[[str], list[Track]]
+
+
+def _from_correction(video: Video, correction: Correction) -> MatchResult:
+    status = Status.MATCHED if correction.track else Status.SKIPPED
+    return MatchResult(video, status, correction.track, correction.reason, Source.CORRECTION)
+
+
+def match_video(video: Video, search: Search, corrections: dict[str, Correction]) -> MatchResult:
+    """A correction, when there is one, decides the video without searching Spotify."""
+    if video.video_id in corrections:
+        return _from_correction(video, corrections[video.video_id])
     if is_unavailable(video):
         return MatchResult(video, Status.REVIEW, None, REASON_UNAVAILABLE)
-    readings = guesses(video)
-    if not readings:
-        return MatchResult(video, Status.REVIEW, None, REASON_NO_READING)
-    results = search(search_query(readings))
-    track = find_match(readings, results)
+    results = search(search_query(video))
+    track = find_match(video, results)
     if track:
-        return MatchResult(video, Status.MATCHED, track)
-    near, reason = closest(readings, results)
-    return MatchResult(video, Status.REVIEW, near, reason)
+        return MatchResult(video, Status.MATCHED, track, candidates=tuple(results))
+    near, reason = closest(video, results)
+    return MatchResult(video, Status.REVIEW, near, reason, candidates=tuple(results))
 
 
-def match_videos(videos: list[Video], search: Callable[[str], list[Track]]) -> list[MatchResult]:
+def match_videos(videos: list[Video], search: Search, corrections: dict[str, Correction]) -> list[MatchResult]:
     results = []
     for done, video in enumerate(videos, start=1):
-        results.append(match_video(video, search))
+        results.append(match_video(video, search, corrections))
         if done % PROGRESS_EVERY == 0 or done == len(videos):
             print(f"Checked {done}/{len(videos)} videos")
     return results
@@ -113,9 +121,10 @@ def sync(
     playlist_name: str | None,
     apply: bool,
     runs_dir: Path,
+    corrections: dict[str, Correction],
 ) -> SyncResult:
     try:
-        results = match_videos(videos, lambda q: cache.search(q, api.search_tracks))
+        results = match_videos(videos, lambda q: cache.search(q, api.search_tracks), corrections)
     finally:
         cache.save()
     uris = matched_uris(results)

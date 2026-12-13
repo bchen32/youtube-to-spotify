@@ -62,6 +62,12 @@ python -m yt2spotify sync "https://www.youtube.com/playlist?list=..." --liked --
 python -m yt2spotify sync "<url>" --playlist "From YouTube" --apply
 python -m yt2spotify sync "<url>" --liked --playlist "From YouTube" --apply
 
+# Also list the rules' matches in the review file, to double-check them
+python -m yt2spotify sync "<url>" --liked --review-all
+
+# Search Spotify by hand (prints results ready to copy into corrections)
+python -m yt2spotify search "Under Star Miura Jam"
+
 # Undo the latest real run, or a specific one
 python -m yt2spotify undo
 python -m yt2spotify undo --run data/runs/run-20261207-153000.json
@@ -71,10 +77,79 @@ Each run writes a review page to `data/reports/` and opens it. It has:
 
 - **Needs review**: every song that was not added, with the YouTube video,
   the closest Spotify result (if any), and why it was not accepted.
-- **Matched**: every song that was matched, and whether it was added, will
-  be added, or was already there.
+- **Corrections**: every song decided by the corrections file (a chosen
+  track or a skip), with its reason.
+- **Matched**: every song the rules matched that was added (or, in a
+  preview, will be added) to at least one target.
+- **Already there**: rule matches that every target already had.
+
+Each run also writes `data/review.json` for a Claude session to work
+through (see below).
 
 Re-running the same command is safe: songs already added are skipped.
+
+---
+
+## Reviewing with Claude
+
+The rules only accept a song when they are sure. The rest can be decided by
+a person, or by asking a normal Claude session (for example in Claude Code,
+opened in this folder) to review them. Its decisions go in
+`data/corrections.json`, which overrides the rules on every later run.
+
+1. Run a preview. Add `--review-all` to also have the rules' matches
+   double-checked.
+2. Ask a Claude session: *"Review data/review.json and write
+   data/corrections.json, following the README section 'Reviewing with
+   Claude'."*
+3. Run the preview again and check the **Corrections** section of the report.
+4. Run with `--apply`.
+
+**`data/review.json`** lists the songs to decide. Each entry has the YouTube
+`video_id`, `youtube_title`, `channel` and `youtube_url`, and either:
+
+- `"status": "needs review"`, with `why_not_matched` and `spotify_results`
+  (every result from the saved search, up to 10), or
+- `"status": "matched by rules"`, with `rules_pick` (only with `--review-all`).
+
+Songs that already have a correction, and deleted or private videos, are
+not listed.
+
+**`data/corrections.json`** is keyed by YouTube video id:
+
+```json
+{
+  "dQw4w9WgXcQ": {
+    "youtube_title": "Artist - Song (Official Video)",
+    "track": {"uri": "spotify:track:...", "name": "Song", "artists": ["Artist"]},
+    "reason": "same song; the title had extra words"
+  },
+  "abc123def45": {
+    "youtube_title": "Artist - Song (Some DJ Mashup)",
+    "track": null,
+    "reason": "mashup, not on Spotify"
+  }
+}
+```
+
+- `track` is one track copied exactly from `spotify_results`, `rules_pick`, or
+  the output of the `search` command, or `null` to leave the song out.
+- `youtube_title` is only there to make the file readable.
+- A correct rule match needs no entry.
+
+Guidance for the reviewer:
+
+- **Only pick a track that is the same recording.** A remix, live version,
+  cover, sped-up or slowed version, mashup or "Taylor's Version" counts as a
+  different song unless the YouTube title says that version too.
+- **Credits can differ in form.** "ELO" and "Electric Light Orchestra" are the
+  same artist, and so are a channel name and the artist it uploads for.
+- **When unsure, leave the song out of the file.** It stays on the review page
+  for a person instead of being guessed. Use `null` only when the song is
+  clearly not on Spotify or not wanted.
+- **When no result fits** but the song may be on Spotify, run
+  `python -m yt2spotify search "<artist> <title>"` with a better search. Each
+  search uses one of the app's limited Spotify requests.
 
 ---
 
@@ -92,27 +167,28 @@ The tests run offline. Spotify is replaced by an in-memory fake.
 
 1. **Read the playlist.** `yt-dlp` lists each video's title and channel
    without opening every video, so thousands of songs take seconds.
-2. **Read artist and title from each video.** Titles are cleaned of
-   decoration like "(Official Video)", "[HD]", "(Remastered 2011)",
-   "From the Motion Picture ...", and anything after " | ". Then:
-   - auto-generated "Artist - Topic" channels give the artist directly;
-   - "A - B" titles are tried both ways (artist first, or title first);
-   - `Artist "Song"` titles are split at the quotes;
-   - otherwise the channel name (minus "VEVO", "Official") is the artist.
-3. **Search Spotify** once per video, with the artist and title as plain
+2. **Search Spotify** once per video, with a likely artist and title as plain
    words. One search per video keeps large playlists within Spotify's usage
-   quota.
-4. **Accept only a strict match.** The Spotify track's cleaned title must
-   equal the video's, and one of its artists must equal the video's artist.
-   Case, accents, punctuation, "feat." credits and remaster labels are
-   ignored. Words that mean a different recording (live, remix, acoustic,
-   instrumental, sped up, "Taylor's Version", ...) are not ignored, so they
-   must appear on both sides.
+   quota. Every result is saved.
+3. **Check each result against the whole YouTube title.** The title is first
+   cleaned of decoration like "(Official Video)", "[HD]", "(Remastered 2011)"
+   and "From the Motion Picture ...", and case, accents and punctuation are
+   ignored. A result is accepted only when:
+   - its song title appears in the YouTube title, as whole words in order;
+   - one of its artists appears in the YouTube title or its "ft." credits,
+     or is the channel name;
+   - words that mean a different recording (remix, live, acoustic, cover,
+     VIP, mashup, sped up, "Taylor's Version", ...) appear on both sides or
+     on neither;
+   - every word outside brackets in the YouTube title is part of the title,
+     an artist, a joining word ("x", "and", "ft.") or decoration. Extra words
+     inside brackets, like "[Monstercat Release]", and text after " | " or
+     " // " are allowed.
+4. **A correction, if there is one, overrides all of this** and the song is
+   not searched at all.
 
-Rule 4 is strict on purpose: a wrong song added silently is worse than a
-right song left on the review page. Expect some real matches on the review
-page, usually because of unusual titles. Each comes with the reason and the
-closest Spotify result, so most are a quick check.
+The rules are strict on purpose: a wrong song added silently is worse than a
+right song left for review. The review step covers the rest.
 
 ---
 
@@ -135,15 +211,16 @@ closest Spotify result, so most are a quick check.
 
 ```
 yt2spotify/
-  cli.py        command line: sync, undo
-  sync.py       main flow: match all videos, add to each target, undo
+  cli.py        command line: sync, search, undo
+  sync.py       main flow: corrections, then rules, then add to each target; undo
   youtube.py    read a YouTube playlist (yt-dlp)
-  titles.py     video -> possible (artist, title) readings and search queries
+  titles.py     video -> Spotify search query
   text.py       title cleanup shared by both sides
   matching.py   the strict match rule, and "closest result" for review
   spotify.py    Spotify Web API calls, batching, rate-limit waits, login
-  storage.py    search cache and undo records (in data/)
-  report.py     the HTML review page
+  storage.py    search cache, undo records and corrections (in data/)
+  report.py     the HTML report page
+  review.py     the review file for a Claude session
   config.py     file locations and Spotify login settings
   models.py     plain data types
 ```

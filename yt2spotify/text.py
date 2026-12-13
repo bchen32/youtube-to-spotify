@@ -1,5 +1,5 @@
 """
-Text cleanup shared by title parsing and matching.
+Text cleanup shared by search-query building and matching.
 
 The same rules are applied to YouTube titles and Spotify track names, so two
 names that differ only by decoration ("(Official Video)", "- Remastered 2011",
@@ -38,14 +38,23 @@ _SOURCE_CREDIT = re.compile(
 DASH_SEPARATOR = re.compile(r"\s+[-\u2013\u2014]\s+")
 
 _BRACKETED = re.compile(r"\s*[\(\[\{\u3010]([^\)\]\}\u3011]*)[\)\]\}\u3011]")
+
+# "(feat. X)", "[with X]", "(w/ X)".
 _BRACKETED_FEATURING = re.compile(
-    r"\s*[\(\[]\s*(?:feat|ft|featuring|with)\b[^\)\]]*[\)\]]", re.IGNORECASE
+    r"\s*[\(\[]\s*(?:feat|ft|featuring|with|w/)[\s.][^\)\]]*[\)\]]", re.IGNORECASE
 )
-_TRAILING_FEATURING = re.compile(r"\s+\b(?:feat\.?|ft\.|featuring)\s.*$", re.IGNORECASE)
+# An unbracketed "ft. X" / "feat X" / "w/ X" runs up to the next bracket or
+# spaced dash, so a later "(Ekali Remix)" or " - Remix" stays part of the title.
+_TRAILING_FEATURING = re.compile(
+    r"\s+(?:feat\.?|ft\.?|featuring|w/)\s+(?:(?!\s[-\u2013\u2014]\s)[^\(\[])*",
+    re.IGNORECASE,
+)
+
 _WORD = re.compile(r"\w+")
 _NOT_ALPHANUMERIC = re.compile(r"[^0-9a-z]+")
 _APOSTROPHES = re.compile(r"['\u2019`]")
-_LEADING_THE = "the "
+# Dropped everywhere: "The Beatles" and "Beatles" are the same artist.
+_IGNORED_WORDS = frozenset({"the"})
 
 
 def is_noise(segment: str) -> bool:
@@ -65,22 +74,25 @@ def strip_noise(title: str) -> str:
     return " - ".join(parts).strip()
 
 
+def split_featuring(text: str) -> tuple[str, str]:
+    """(text without featured-artist credits, the removed credits)."""
+    credits: list[str] = []
+
+    def remove(match: re.Match) -> str:
+        credits.append(match.group(0).strip())
+        return " "
+
+    without = _TRAILING_FEATURING.sub(remove, _BRACKETED_FEATURING.sub(remove, text))
+    return " ".join(without.split()), " ".join(credits)
+
+
 def strip_featuring(text: str) -> str:
-    """Remove "(feat. X)", "(with X)" and a trailing "ft. X"."""
-    text = _BRACKETED_FEATURING.sub("", text)
-    return _TRAILING_FEATURING.sub("", text).strip()
+    return split_featuring(text)[0]
 
 
-def normalize(text: str) -> str:
-    """Lowercase, drop accents and punctuation, and collapse spaces."""
+def tokens(text: str) -> list[str]:
+    """Lowercase words without accents or punctuation: the unit of comparison."""
     decomposed = unicodedata.normalize("NFKD", text)
     without_accents = "".join(c for c in decomposed if not unicodedata.combining(c))
-    lowered = without_accents.casefold().replace("&", " and ")
-    lowered = _APOSTROPHES.sub("", lowered)
-    collapsed = _NOT_ALPHANUMERIC.sub(" ", lowered).strip()
-    return collapsed.removeprefix(_LEADING_THE)
-
-
-def title_key(title: str) -> str:
-    """The form of a song title used for equality checks."""
-    return normalize(strip_featuring(strip_noise(title)))
+    lowered = _APOSTROPHES.sub("", without_accents.casefold().replace("&", " and "))
+    return [w for w in _NOT_ALPHANUMERIC.sub(" ", lowered).split() if w not in _IGNORED_WORDS]

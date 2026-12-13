@@ -6,6 +6,8 @@ Files the tool keeps between runs.
   again, which saves time and Spotify quota.
 - RunRecord: exactly what one real run added, written after every batch, so
   an undo can remove only those songs even if the run stopped partway.
+- Corrections: decisions a person or a Claude session made for individual
+  videos, which override the matching rules on every run.
 """
 
 import json
@@ -14,7 +16,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from yt2spotify.models import Track
+from yt2spotify.models import SPOTIFY_URI_PREFIX, Correction, Track
 
 CACHE_SAVE_EVERY = 25
 RUN_FILE_PATTERN = "run-*.json"
@@ -25,7 +27,7 @@ def timestamp() -> str:
     return datetime.now().strftime(TIMESTAMP_FORMAT)
 
 
-def _write_json(path: Path, data) -> None:
+def write_json(path: Path, data) -> None:
     """Write via a temporary file so an interruption never leaves a half-written file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -61,7 +63,7 @@ class SearchCache:
 
     def save(self) -> None:
         if self._unsaved:
-            _write_json(self._path, self._entries)
+            write_json(self._path, self._entries)
             self._unsaved = 0
 
 
@@ -117,4 +119,39 @@ class RunRecord:
         self._save()
 
     def _save(self) -> None:
-        _write_json(self.path, self.data)
+        write_json(self.path, self.data)
+
+
+class CorrectionsError(ValueError):
+    pass
+
+
+def _correction(video_id: str, entry) -> Correction:
+    if not isinstance(entry, dict) or "track" not in entry:
+        raise CorrectionsError(f'{video_id}: each entry needs a "track" (a track, or null to skip)')
+    track = entry["track"]
+    if track is None:
+        return Correction(None, str(entry.get("reason", "")))
+    if not (isinstance(track, dict) and str(track.get("uri", "")).startswith(SPOTIFY_URI_PREFIX)
+            and track.get("name") and isinstance(track.get("artists"), list)):
+        raise CorrectionsError(
+            f'{video_id}: "track" needs "uri" (spotify:track:...), "name" and "artists", '
+            "copied from the review file or the search command"
+        )
+    return Correction(Track.from_dict(track), str(entry.get("reason", "")))
+
+
+def load_corrections(path: Path) -> dict[str, Correction]:
+    """
+    Stored as {"<YouTube video id>": {"youtube_title": ..., "track": {...} or null,
+    "reason": ...}, ...}. "youtube_title" is only there to make the file readable.
+    """
+    if not path.exists():
+        return {}
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise CorrectionsError(f"{path.name} is not valid JSON: {error}") from error
+    if not isinstance(entries, dict):
+        raise CorrectionsError(f"{path.name} must be an object keyed by YouTube video id")
+    return {video_id: _correction(video_id, entry) for video_id, entry in entries.items()}

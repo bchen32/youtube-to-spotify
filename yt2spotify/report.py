@@ -3,14 +3,17 @@ A self-contained HTML page with clickable links:
 
 - "Needs review": every video that was not matched, with the closest Spotify
   result (if any) and why it was not accepted, for a person to check by hand.
-- "Matched": every accepted match and what happened to it in each target,
-  for spot-checking.
+- "Corrections": every video decided by the corrections file (a chosen track
+  or a skip) with its reason, so those decisions can be checked.
+- "Matched": every rule match that was (or will be) added to at least one
+  target, and what happened to it in each target, for spot-checking.
+- "Already there": rule matches that every target already had.
 """
 
 from html import escape
 from pathlib import Path
 
-from yt2spotify.models import MatchResult, Status
+from yt2spotify.models import MatchResult, Source, Status
 from yt2spotify.sync import TargetOutcome
 
 _STYLE = """
@@ -54,24 +57,56 @@ def _review_rows(results: list[MatchResult]) -> list[str]:
     ]
 
 
-def _matched_rows(results: list[MatchResult], outcomes: list[TargetOutcome]) -> list[str]:
+def _target_cells(result: MatchResult, outcomes: list[TargetOutcome]) -> list[str]:
+    if result.status is not Status.MATCHED:
+        return ["" for _ in outcomes]
+    return [escape(o.status(result.track.uri)) for o in outcomes]
+
+
+def _correction_rows(results: list[MatchResult], outcomes: list[TargetOutcome]) -> list[str]:
     return [
-        _row([_video_cell(r), _link(r.track.url, r.track.label)]
-             + [escape(o.status(r.track.uri)) for o in outcomes])
-        for r in results if r.status is Status.MATCHED
+        _row([
+            _video_cell(r),
+            _link(r.track.url, r.track.label) if r.track else '<span class="muted">skipped</span>',
+            escape(r.reason),
+        ] + _target_cells(r, outcomes))
+        for r in results if r.source is Source.CORRECTION
     ]
 
 
+def _already_everywhere(result: MatchResult, outcomes: list[TargetOutcome]) -> bool:
+    return bool(outcomes) and all(result.track.uri in o.already for o in outcomes)
+
+
+def _matched_rows(results: list[MatchResult], outcomes: list[TargetOutcome], already: bool) -> list[str]:
+    """Rule matches that were (or will be) added somewhere, or, with already=True, the rest."""
+    return [
+        _row([_video_cell(r), _link(r.track.url, r.track.label)] + _target_cells(r, outcomes))
+        for r in results
+        if r.status is Status.MATCHED and r.source is Source.RULES
+        and _already_everywhere(r, outcomes) == already
+    ]
+
+
+def _count(results: list[MatchResult], status: Status, source: Source | None = None) -> int:
+    return sum(r.status is status and (source is None or r.source is source) for r in results)
+
+
 def _summary(results: list[MatchResult], outcomes: list[TargetOutcome], applied: bool) -> str:
-    matched = sum(r.status is Status.MATCHED for r in results)
     verb = "added" if applied else "would add"
-    lines = [f"{len(results)} videos: {matched} matched, {len(results) - matched} need review."]
+    lines = [
+        f"{len(results)} videos: {_count(results, Status.MATCHED, Source.RULES)} matched by rules, "
+        f"{_count(results, Status.MATCHED, Source.CORRECTION)} matched by corrections, "
+        f"{_count(results, Status.SKIPPED)} skipped by corrections, "
+        f"{_count(results, Status.REVIEW)} need review."
+    ]
     lines += [f"{o.label}: {verb} {len(o.to_add)}, {len(o.already)} already there." for o in outcomes]
     return "".join(f"<p>{escape(line)}</p>" for line in lines)
 
 
 def render(results: list[MatchResult], outcomes: list[TargetOutcome], applied: bool, youtube_url: str) -> str:
     mode = "Changes applied" if applied else "Preview only: nothing was changed on Spotify"
+    matched_headers = ["YouTube video", "Spotify track"] + [o.label for o in outcomes]
     return f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>YouTube to Spotify report</title><style>{_STYLE}</style></head>
 <body>
@@ -81,8 +116,12 @@ def render(results: list[MatchResult], outcomes: list[TargetOutcome], applied: b
 {_summary(results, outcomes, applied)}
 <h2>Needs review</h2>
 {_table(["YouTube video", "Closest Spotify result", "Why it was not added"], _review_rows(results))}
+<h2>Corrections</h2>
+{_table(["YouTube video", "Chosen Spotify track", "Reason"] + [o.label for o in outcomes], _correction_rows(results, outcomes))}
 <h2>Matched</h2>
-{_table(["YouTube video", "Spotify track"] + [o.label for o in outcomes], _matched_rows(results, outcomes))}
+{_table(matched_headers, _matched_rows(results, outcomes, already=False))}
+<h2>Already there</h2>
+{_table(matched_headers, _matched_rows(results, outcomes, already=True))}
 </body></html>
 """
 

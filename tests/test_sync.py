@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from yt2spotify import report
+from yt2spotify import report, review
 from yt2spotify.matching import REASON_UNAVAILABLE
-from yt2spotify.models import Status, Video
-from yt2spotify.storage import RunRecord, SearchCache
+from yt2spotify.models import Correction, Source, Status, Video
+from yt2spotify.storage import CorrectionsError, RunRecord, SearchCache, load_corrections
 from yt2spotify.sync import STATUS_ADDED, STATUS_ALREADY, STATUS_WILL_ADD, sync, undo
 from tests.fakes import FakeSpotify, track
 
@@ -35,10 +35,10 @@ def api():
     return FakeSpotify(dict(CATALOG))
 
 
-def run(api, tmp_path, *, apply, liked=True, playlist_name=None):
+def run(api, tmp_path, *, apply, liked=True, playlist_name=None, corrections=None, videos=VIDEOS):
     cache = SearchCache(tmp_path / "cache.json")
-    return sync(VIDEOS, URL, api, cache, liked=liked, playlist_name=playlist_name,
-                apply=apply, runs_dir=tmp_path / "runs")
+    return sync(videos, URL, api, cache, liked=liked, playlist_name=playlist_name,
+                apply=apply, runs_dir=tmp_path / "runs", corrections=corrections or {})
 
 
 def test_matching_results(api, tmp_path):
@@ -117,6 +117,69 @@ def test_report_lists_review_items_and_escapes_text(api, tmp_path):
     assert "Needs review" in page and "Cover Band" in page
     assert "Preview only" in page
     evil = Video("x", "<script>alert(1)</script>", None)
-    page = report.render([sync([evil], URL, api, SearchCache(tmp_path / "c2.json"), liked=False,
-                               playlist_name=None, apply=False, runs_dir=tmp_path).results[0]], [], False, URL)
+    page = report.render(run(api, tmp_path, apply=False, liked=False, videos=[evil]).results, [], False, URL)
     assert "<script>" not in page
+
+
+def test_report_puts_songs_already_everywhere_last(api, tmp_path):
+    api.liked = [RHAPSODY.uri]
+    result = run(api, tmp_path, apply=False)
+    page = report.render(result.results, result.outcomes, False, URL)
+    matched, already = page.split("<h2>Matched</h2>")[1].split("<h2>Already there</h2>")
+    assert "Get Lucky" in matched and "Bohemian Rhapsody" not in matched
+    assert "Bohemian Rhapsody" in already and "Get Lucky" not in already
+
+
+REAL_HALO = track("Beyonce", "Halo", "real-halo")
+
+
+def test_corrections_override_rules_and_skip_search(api, tmp_path):
+    corrections = {"v3": Correction(REAL_HALO, "the cover was wrong"), "v1": Correction(None, "not wanted")}
+    result = run(api, tmp_path, apply=False, corrections=corrections)
+    by_id = {r.video.video_id: r for r in result.results}
+    assert by_id["v3"].status is Status.MATCHED and by_id["v3"].source is Source.CORRECTION
+    assert by_id["v1"].status is Status.SKIPPED
+    assert "Beyonce Halo" not in api.searches
+    assert result.outcomes[0].to_add == (RHAPSODY.uri, REAL_HALO.uri, LUCKY.uri)  # v5 is Get Lucky again
+
+
+def test_load_corrections(tmp_path):
+    path = tmp_path / "corrections.json"
+    assert load_corrections(path) == {}
+    path.write_text(json.dumps({
+        "v3": {"youtube_title": "Beyonce - Halo", "track": REAL_HALO.to_dict(), "reason": "r"},
+        "v1": {"track": None, "reason": "skip"},
+    }))
+    loaded = load_corrections(path)
+    assert loaded["v3"] == Correction(REAL_HALO, "r") and loaded["v1"] == Correction(None, "skip")
+
+
+@pytest.mark.parametrize("content", [
+    "not json", "[]", json.dumps({"v1": {"reason": "no track key"}}),
+    json.dumps({"v1": {"track": {"uri": "not-a-uri", "name": "x", "artists": []}}}),
+])
+def test_bad_corrections_are_rejected(tmp_path, content):
+    path = tmp_path / "corrections.json"
+    path.write_text(content)
+    with pytest.raises(CorrectionsError):
+        load_corrections(path)
+
+
+def test_review_file_lists_unmatched_and_optionally_rule_matches(api, tmp_path):
+    results = run(api, tmp_path, apply=False, corrections={"v5": Correction(None, "dupe")}).results
+    unmatched = review.entries(results, include_matched=False)
+    assert [e["video_id"] for e in unmatched] == ["v3"]  # v4 is deleted, v5 corrected
+    assert unmatched[0]["spotify_results"] == [COVER.to_dict()]
+    everything = review.entries(results, include_matched=True)
+    assert [e["video_id"] for e in everything] == ["v1", "v2", "v3"]
+    assert everything[0]["rules_pick"] == LUCKY.to_dict()
+    count = review.write(tmp_path / "review.json", results, True, tmp_path / "corrections.json")
+    assert count == 3 and len(json.loads((tmp_path / "review.json").read_text())["songs"]) == 3
+
+
+def test_report_shows_corrections(api, tmp_path):
+    corrections = {"v3": Correction(REAL_HALO, "picked the original"), "v1": Correction(None, "not wanted")}
+    result = run(api, tmp_path, apply=False, corrections=corrections)
+    page = report.render(result.results, result.outcomes, False, URL)
+    section = page.split("<h2>Corrections</h2>")[1].split("<h2>")[0]
+    assert "picked the original" in section and "not wanted" in section and "skipped" in section

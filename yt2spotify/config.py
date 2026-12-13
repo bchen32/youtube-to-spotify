@@ -18,6 +18,8 @@ TOKEN_PATH = DATA_DIR / "spotify_token.json"
 SEARCH_CACHE_PATH = DATA_DIR / "search_cache.json"
 RUNS_DIR = DATA_DIR / "runs"
 REPORTS_DIR = DATA_DIR / "reports"
+REVIEW_PATH = DATA_DIR / "review.json"
+CORRECTIONS_PATH = DATA_DIR / "corrections.json"
 
 # Spotify rejects "localhost" redirects; a loopback IP is required. The same
 # value must be registered in the Spotify app's settings.

@@ -56,6 +56,22 @@ class Track:
 class Status(Enum):
     MATCHED = "matched"
     REVIEW = "review"
+    SKIPPED = "skipped"
+
+
+class Source(Enum):
+    """Who decided a video's outcome."""
+
+    RULES = "rules"
+    CORRECTION = "correction"
+
+
+@dataclass(frozen=True)
+class Correction:
+    """A person's (or a Claude session's) decision for one video. `track` None means skip it."""
+
+    track: Track | None
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -63,11 +79,15 @@ class MatchResult:
     """
     The outcome for one video.
 
-    For MATCHED, `track` is the confident match. For REVIEW, `track` is the
-    closest Spotify result (or None) and `reason` says why it was not accepted.
+    MATCHED: `track` is the song to add. REVIEW: `track` is the closest
+    Spotify result (or None) and `reason` says why it was not accepted.
+    SKIPPED: a correction said to leave the video out. `candidates` are the
+    Spotify search results the decision was made from.
     """
 
     video: Video
     status: Status
     track: Track | None
     reason: str = ""
+    source: Source = Source.RULES
+    candidates: tuple[Track, ...] = ()
